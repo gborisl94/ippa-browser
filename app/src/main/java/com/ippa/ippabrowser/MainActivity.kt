@@ -2,7 +2,6 @@ package com.ippa.ippabrowser
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -82,7 +81,6 @@ class MainActivity : AppCompatActivity() {
         s.userAgentString = WebSettings.getDefaultUserAgent(this).replace("; wv", "")
         CookieManager.getInstance().setAcceptThirdPartyCookies(b.webView, true)
 
-        // --- GESTIONNAIRE DE TÉLÉCHARGEMENT INTERNE ---
         b.webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             startInternalDownload(url, userAgent, contentDisposition, mimetype)
         }
@@ -116,7 +114,6 @@ class MainActivity : AppCompatActivity() {
         b.goBtn.setOnClickListener { submit() }
         b.floatBtn.setOnClickListener { startFloating() }
         
-        // Annulation du téléchargement
         b.btnCancelDownload.setOnClickListener {
             isDownloading = false
             downloadThread?.interrupt()
@@ -144,7 +141,6 @@ class MainActivity : AppCompatActivity() {
         showHistory()
     }
 
-    // --- FONCTION DE TÉLÉCHARGEMENT INTERNE (Style Phoenix) ---
     private fun startInternalDownload(url: String, userAgent: String, contentDisposition: String, mimetype: String) {
         if (isDownloading) {
             Toast.makeText(this, "Un téléchargement est déjà en cours", Toast.LENGTH_SHORT).show()
