@@ -48,16 +48,21 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
+        
         b.historyList.layoutManager = LinearLayoutManager(this)
         b.historyList.adapter = adapter
 
-        // --- GESTION DES ONGLETS ---
+        // --- CONFIGURATION DES ONGLETS ---
+        b.tabLayout.addTab(b.tabLayout.newTab().setText("Navigateur"))
+        b.tabLayout.addTab(b.tabLayout.newTab().setText("Flux"))
+        b.tabLayout.addTab(b.tabLayout.newTab().setText("Téléchargements"))
+
         b.tabLayout.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: TabLayout.Tab?) {
                 when (tab?.position) {
-                    0 -> showHistory() // Onglet Navigateur (affiche l'historique par défaut)
-                    1 -> showStreams() // Onglet Flux
-                    2 -> showDownloads() // Onglet Téléchargements
+                    0 -> showHistory()
+                    1 -> showStreams()
+                    2 -> showDownloads()
                 }
             }
             override fun onTabUnselected(tab: TabLayout.Tab?) {}
@@ -72,24 +77,6 @@ class MainActivity : AppCompatActivity() {
         s.userAgentString = WebSettings.getDefaultUserAgent(this).replace("; wv", "")
         CookieManager.getInstance().setAcceptThirdPartyCookies(b.webView, true)
 
-        b.webView.addJavascriptInterface(object {
-            @JavascriptInterface
-            fun saveYouTubeVideo(videoUrl: String, videoTitle: String) {
-                runOnUiThread { record(videoUrl, videoTitle) }
-            }
-        }, "AndroidHistory")
-
-        b.webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
-            val request = DownloadManager.Request(Uri.parse(url))
-            request.addRequestHeader("User-Agent", userAgent)
-            request.addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url))
-            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, URLUtil.guessFileName(url, contentDisposition, mimetype))
-            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            dm.enqueue(request)
-            Toast.makeText(this, "Téléchargement en cours...", Toast.LENGTH_SHORT).show()
-        }
-
         b.webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 b.progress.isVisible = true
@@ -98,22 +85,6 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 b.progress.isVisible = false
                 record(url, view?.title)
-                
-                if (url?.contains("youtube.com") == true) {
-                    view?.evaluateJavascript(
-                        "(function() {" +
-                        "  var checkTitle = setInterval(function() {" +
-                        "    var title = document.title;" +
-                        "    if (title && title !== 'YouTube' && title.length > 5) {" +
-                        "      clearInterval(checkTitle);" +
-                        "      if (window.AndroidHistory) {" +
-                        "        window.AndroidHistory.saveYouTubeVideo(window.location.href, title);" +
-                        "      }" +
-                        "    }" +
-                        "  }, 1000);" +
-                        "})();", null
-                    )
-                }
             }
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val u = request?.url ?: return false
@@ -129,16 +100,6 @@ class MainActivity : AppCompatActivity() {
                 b.progress.progress = newProgress
                 b.progress.isVisible = newProgress < 100
             }
-            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                if (customView != null || view == null) { callback?.onCustomViewHidden(); return }
-                customView = view; customCallback = callback
-                b.fullscreen.addView(view); b.fullscreen.isVisible = true
-                WindowCompat.getInsetsController(window, window.decorView).apply {
-                    hide(WindowInsetsCompat.Type.systemBars())
-                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                }
-            }
-            override fun onHideCustomView() { hideCustomView() }
         }
 
         b.urlInput.setOnEditorActionListener { _, _, _ -> submit(); true }
@@ -147,12 +108,9 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                when {
-                    customView != null -> hideCustomView()
-                    b.webView.isVisible && b.webView.canGoBack() -> b.webView.goBack()
-                    b.webView.isVisible -> showHistory()
-                    else -> { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
-                }
+                if (b.webView.isVisible && b.webView.canGoBack()) b.webView.goBack()
+                else if (b.webView.isVisible) showHistory()
+                else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
             }
         })
 
@@ -165,16 +123,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
         showHistory()
-        handleIntent(intent)
     }
-
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleIntent(intent) }
-    override fun onDestroy() { b.webView.destroy(); super.onDestroy() }
-    private fun handleIntent(i: Intent?) { val data = i?.data; if (i?.action == Intent.ACTION_VIEW && data != null) open(data.toString()) }
 
     private fun submit() {
         val text = b.urlInput.text.toString()
@@ -198,41 +148,14 @@ class MainActivity : AppCompatActivity() {
         b.webView.isVisible = false; b.historyPane.isVisible = true; b.progress.isVisible = false; b.urlInput.setText("")
     }
 
-    // Action pour l'onglet Flux
     private fun showStreams() {
         b.webView.isVisible = true; b.historyPane.isVisible = false
-        b.webView.evaluateJavascript(
-            "(function(){" +
-            "var urls=[];" +
-            "document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);if(v.currentSrc)urls.push(v.currentSrc);});" +
-            "document.querySelectorAll('source').forEach(function(s){if(s.src)urls.push(s.src);});" +
-            "if(urls.length===0){alert('Aucun flux direct.');return;}" +
-            "alert('Flux :\\n' + [...new Set(urls)].join('\\n'));" +
-            "})();", null
-        )
+        b.webView.evaluateJavascript("(function(){var urls=[];document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);});if(urls.length===0){alert('Aucun flux direct.');return;}alert('Flux :\\n' + [...new Set(urls)].join('\\n'));})();", null)
     }
 
-    // Action pour l'onglet Téléchargements
     private fun showDownloads() {
         b.webView.isVisible = true; b.historyPane.isVisible = false
-        b.webView.evaluateJavascript(
-            "(function(){" +
-            "var urls=[];" +
-            "document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);});" +
-            "if(urls.length > 0) {" +
-            "  window.open(urls[0], '_blank');" + 
-            "} else {" +
-            "  alert('Aucun flux direct téléchargeable.');" +
-            "}" +
-            "})();", null
-        )
-    }
-
-    private fun hideCustomView() {
-        if (customView == null) return
-        b.fullscreen.removeAllViews(); b.fullscreen.isVisible = false
-        WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
-        customCallback?.onCustomViewHidden(); customView = null; customCallback = null
+        b.webView.evaluateJavascript("(function(){var urls=[];document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);});if(urls.length > 0) {window.open(urls[0], '_blank');} else {alert('Aucun flux direct téléchargeable.');}})();", null)
     }
 
     private fun record(url: String?, title: String?) {
@@ -241,33 +164,27 @@ class MainActivity : AppCompatActivity() {
             val t = title?.takeIf { it.isNotBlank() } ?: Uri.parse(url).host ?: url
             val now = System.currentTimeMillis()
             val last = dao.last()
-            if (last != null && last.url == url && now - last.visitedAt < 30 * 60_000L) {
-                dao.update(last.copy(title = t, visitedAt = now))
-            } else {
-                dao.insert(HistoryEntity(url = url, title = t, visitedAt = now))
-            }
+            if (last != null && last.url == url && now - last.visitedAt < 30 * 60_000L) dao.update(last.copy(title = t, visitedAt = now))
+            else dao.insert(HistoryEntity(url = url, title = t, visitedAt = now))
         }
     }
 
     private fun confirmDelete(e: HistoryEntity) {
-        AlertDialog.Builder(this).setTitle(e.title).setItems(arrayOf("Supprimer cet élément", "Effacer tout l'historique")) { _, i ->
+        AlertDialog.Builder(this).setTitle(e.title).setItems(arrayOf("Supprimer", "Effacer tout")) { _, i ->
             lifecycleScope.launch { if (i == 0) dao.delete(e) else dao.clear() }
         }.show()
     }
 
     private fun startFloating() {
         if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Autorise « Afficher par-dessus les autres applis »", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Autorise l'affichage par-dessus", Toast.LENGTH_SHORT).show()
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             return
         }
         val url = b.webView.url
-        if (!b.webView.isVisible || url.isNullOrBlank()) { 
-            Toast.makeText(this, "Ouvre d'abord une page avec une vidéo", Toast.LENGTH_SHORT).show()
-            return 
-        }
+        if (!b.webView.isVisible || url.isNullOrBlank()) { Toast.makeText(this, "Ouvre une vidéo d'abord", Toast.LENGTH_SHORT).show(); return }
         
-        b.webView.evaluateJavascript("(function(){var v=document.querySelector('video');if(!v){return 0;}var t=v.currentTime;v.pause();return t;})()") { r ->
+        b.webView.evaluateJavascript("(function(){var v=document.querySelector('video');if(!v){return 0;}return v.currentTime;})()") { r ->
             val t = r?.toDoubleOrNull() ?: 0.0
             val i = Intent(this, FloatingWindowService::class.java)
                 .putExtra(FloatingWindowService.EXTRA_URL, url)
