@@ -29,6 +29,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.google.android.material.tabs.TabLayout
 import com.ippa.ippabrowser.data.AppDatabase
 import com.ippa.ippabrowser.data.HistoryEntity
 import com.ippa.ippabrowser.databinding.ActivityMainBinding
@@ -49,6 +50,19 @@ class MainActivity : AppCompatActivity() {
         setContentView(b.root)
         b.historyList.layoutManager = LinearLayoutManager(this)
         b.historyList.adapter = adapter
+
+        // --- GESTION DES ONGLETS ---
+        b.tabLayout.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab: TabLayout.Tab?) {
+                when (tab?.position) {
+                    0 -> showHistory() // Onglet Navigateur (affiche l'historique par défaut)
+                    1 -> showStreams() // Onglet Flux
+                    2 -> showDownloads() // Onglet Téléchargements
+                }
+            }
+            override fun onTabUnselected(tab: TabLayout.Tab?) {}
+            override fun onTabReselected(tab: TabLayout.Tab?) {}
+        })
 
         val s = b.webView.settings
         s.javaScriptEnabled = true; s.domStorageEnabled = true; s.mediaPlaybackRequiresUserGesture = false
@@ -97,11 +111,6 @@ class MainActivity : AppCompatActivity() {
                         "      }" +
                         "    }" +
                         "  }, 1000);" +
-                        "  var style = document.createElement('style');" +
-                        "  style.innerHTML = '.ytp-chrome-bottom { display: block !important; } .ytp-gradient-bottom { display: block !important; }';" +
-                        "  document.head.appendChild(style);" +
-                        "  var buttons = document.querySelectorAll('[aria-label=\"Download\"], [aria-label=\"Télécharger\"]');" +
-                        "  buttons.forEach(function(btn) { btn.style.display = 'block'; btn.style.visibility = 'visible'; });" +
                         "})();", null
                     )
                 }
@@ -135,32 +144,6 @@ class MainActivity : AppCompatActivity() {
         b.urlInput.setOnEditorActionListener { _, _, _ -> submit(); true }
         b.goBtn.setOnClickListener { submit() }
         b.floatBtn.setOnClickListener { startFloating() }
-        
-        b.fluxBtn.setOnClickListener {
-            b.webView.evaluateJavascript(
-                "(function(){" +
-                "var urls=[];" +
-                "document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);if(v.currentSrc)urls.push(v.currentSrc);});" +
-                "document.querySelectorAll('source').forEach(function(s){if(s.src)urls.push(s.src);});" +
-                "if(urls.length===0){alert('Aucun flux direct.');return;}" +
-                "alert('Flux :\\n' + [...new Set(urls)].join('\\n'));" +
-                "})();", null
-            )
-        }
-
-        b.dlBtn.setOnClickListener {
-            b.webView.evaluateJavascript(
-                "(function(){" +
-                "var urls=[];" +
-                "document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);});" +
-                "if(urls.length > 0) {" +
-                "  window.open(urls[0], '_blank');" + 
-                "} else {" +
-                "  alert('Aucun flux direct téléchargeable.');" +
-                "}" +
-                "})();", null
-            )
-        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -213,6 +196,36 @@ class MainActivity : AppCompatActivity() {
 
     private fun showHistory() {
         b.webView.isVisible = false; b.historyPane.isVisible = true; b.progress.isVisible = false; b.urlInput.setText("")
+    }
+
+    // Action pour l'onglet Flux
+    private fun showStreams() {
+        b.webView.isVisible = true; b.historyPane.isVisible = false
+        b.webView.evaluateJavascript(
+            "(function(){" +
+            "var urls=[];" +
+            "document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);if(v.currentSrc)urls.push(v.currentSrc);});" +
+            "document.querySelectorAll('source').forEach(function(s){if(s.src)urls.push(s.src);});" +
+            "if(urls.length===0){alert('Aucun flux direct.');return;}" +
+            "alert('Flux :\\n' + [...new Set(urls)].join('\\n'));" +
+            "})();", null
+        )
+    }
+
+    // Action pour l'onglet Téléchargements
+    private fun showDownloads() {
+        b.webView.isVisible = true; b.historyPane.isVisible = false
+        b.webView.evaluateJavascript(
+            "(function(){" +
+            "var urls=[];" +
+            "document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);});" +
+            "if(urls.length > 0) {" +
+            "  window.open(urls[0], '_blank');" + 
+            "} else {" +
+            "  alert('Aucun flux direct téléchargeable.');" +
+            "}" +
+            "})();", null
+        )
     }
 
     private fun hideCustomView() {
