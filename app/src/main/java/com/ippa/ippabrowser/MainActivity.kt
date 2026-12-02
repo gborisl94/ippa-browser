@@ -58,6 +58,14 @@ class MainActivity : AppCompatActivity() {
         s.userAgentString = WebSettings.getDefaultUserAgent(this).replace("; wv", "")
         CookieManager.getInstance().setAcceptThirdPartyCookies(b.webView, true)
 
+        // --- PONT JAVASCRIPT POUR YOUTUBE ---
+        b.webView.addJavascriptInterface(object {
+            @JavascriptInterface
+            fun saveYouTubeVideo(videoUrl: String, videoTitle: String) {
+                runOnUiThread { record(videoUrl, videoTitle) }
+            }
+        }, "AndroidHistory")
+
         // --- MODE OFFLINE : GESTIONNAIRE DE TÉLÉCHARGEMENT ---
         b.webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             val request = DownloadManager.Request(Uri.parse(url))
@@ -79,10 +87,19 @@ class MainActivity : AppCompatActivity() {
                 b.progress.isVisible = false
                 record(url, view?.title)
                 
-                // --- YOUTUBE : FORCER L'AFFICHAGE DU BOUTON TÉLÉCHARGER ---
+                // Détection spécifique pour YouTube
                 if (url?.contains("youtube.com") == true) {
                     view?.evaluateJavascript(
                         "(function() {" +
+                        "  var checkTitle = setInterval(function() {" +
+                        "    var title = document.title;" +
+                        "    if (title && title !== 'YouTube' && title.length > 5) {" +
+                        "      clearInterval(checkTitle);" +
+                        "      if (window.AndroidHistory) {" +
+                        "        window.AndroidHistory.saveYouTubeVideo(window.location.href, title);" +
+                        "      }" +
+                        "    }" +
+                        "  }, 1000);" +
                         "  var style = document.createElement('style');" +
                         "  style.innerHTML = '.ytp-chrome-bottom { display: block !important; } .ytp-gradient-bottom { display: block !important; }';" +
                         "  document.head.appendChild(style);" +
@@ -188,8 +205,12 @@ class MainActivity : AppCompatActivity() {
             val t = title?.takeIf { it.isNotBlank() } ?: Uri.parse(url).host ?: url
             val now = System.currentTimeMillis()
             val last = dao.last()
-            if (last != null && last.url == url && now - last.visitedAt < 30 * 60_000L) dao.update(last.copy(title = t, visitedAt = now))
-            else dao.insert(HistoryEntity(url = url, title = t, visitedAt = now))
+            // Si l'URL existe déjà et date de moins de 30 mins, on met à jour le titre (utile pour YouTube)
+            if (last != null && last.url == url && now - last.visitedAt < 30 * 60_000L) {
+                dao.update(last.copy(title = t, visitedAt = now))
+            } else {
+                dao.insert(HistoryEntity(url = url, title = t, visitedAt = now))
+            }
         }
     }
 
@@ -206,7 +227,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val url = b.webView.url
-        if (!b.webView.isVisible || url.isNullOrBlank()) { Toast.makeText(this, "Ouvre d'abord une page avec une vidéo", Toast.LENGTH_SHORT).show(); return }
+        if (!b.webView.isVisible || url.isNullOrBlank()) { 
+            Toast.makeText(this, "Ouvre d'abord une page avec une vidéo", Toast.LENGTH_SHORT).show()
+            return 
+        }
         
         b.webView.evaluateJavascript("(function(){var v=document.querySelector('video');if(!v){return 0;}var t=v.currentTime;v.pause();return t;})()") { r ->
             val t = r?.toDoubleOrNull() ?: 0.0
