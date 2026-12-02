@@ -97,7 +97,7 @@
             </FrameLayout>
         </FrameLayout>
 
-        <!-- BARRE DE TÉLÉCHARGEMENT PERSONNALISÉE (Style Phoenix) -->
+        <!-- BARRE DE TÉLÉCHARGEMENT PERSONNALISÉE -->
         <LinearLayout
             android:id="@+id/downloadBar"
             android:layout_width="match_parent"
