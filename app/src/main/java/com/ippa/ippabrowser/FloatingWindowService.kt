@@ -14,6 +14,7 @@ import android.webkit.*
 import android.widget.*
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import kotlin.math.abs
 
 class FloatingWindowService : Service() {
     private var windowManager: WindowManager? = null
@@ -28,6 +29,7 @@ class FloatingWindowService : Service() {
     
     private lateinit var windowParams: WindowManager.LayoutParams
     private var startX = 0; private var startY = 0; private var touchX = 0f; private var touchY = 0f
+    private var isDragging = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -85,6 +87,7 @@ class FloatingWindowService : Service() {
         windowParams = WindowManager.LayoutParams((320*dp).toInt(), -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = (16*dp).toInt(); y = (120*dp).toInt() }
 
         bar.setOnTouchListener { _, e -> when(e.actionMasked) { MotionEvent.ACTION_DOWN -> { startX = windowParams.x; startY = windowParams.y; touchX = e.rawX; touchY = e.rawY }; MotionEvent.ACTION_MOVE -> { windowParams.x = startX + (e.rawX - touchX).toInt(); windowParams.y = startY + (e.rawY - touchY).toInt(); manager.updateViewLayout(root, windowParams) } }; true }
+        
         resizeHandle.setOnTouchListener { _, e -> when(e.actionMasked) { MotionEvent.ACTION_DOWN -> { initialWidth = root.width; initialHeight = root.height; initialTouchX = e.rawX; initialTouchY = e.rawY }; MotionEvent.ACTION_MOVE -> { windowParams.width = (initialWidth + (e.rawX - initialTouchX).toInt()).coerceAtLeast((200*dp).toInt()); windowParams.height = (initialHeight + (e.rawY - initialTouchY).toInt()).coerceAtLeast((150*dp).toInt()); manager.updateViewLayout(root, windowParams) } }; true }
 
         manager.addView(root, windowParams); webView.loadUrl(url)
@@ -106,7 +109,6 @@ class FloatingWindowService : Service() {
         if (isMinimized) {
             web?.visibility = View.GONE
             controlsLayout?.visibility = View.GONE
-            
             (rootView?.getChildAt(0) as? View)?.visibility = View.GONE
             
             windowParams.width = (60 * dp).toInt()
@@ -118,16 +120,37 @@ class FloatingWindowService : Service() {
             rootView?.background = shape
             
             val centerOfWindow = windowParams.x + (windowParams.width / 2)
-            if (centerOfWindow < screenWidth / 2) windowParams.x = 0 
-            else windowParams.x = screenWidth - windowParams.width 
-            
+            if (centerOfWindow < screenWidth / 2) windowParams.x = 0 else windowParams.x = screenWidth - windowParams.width 
             if (windowParams.y < 0) windowParams.y = 0
             if (windowParams.y > screenHeight - windowParams.height) windowParams.y = screenHeight - windowParams.height
             
             rootView?.setOnTouchListener { _, e ->
                 when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { startX = windowParams.x; startY = windowParams.y; touchX = e.rawX; touchY = e.rawY }
-                    MotionEvent.ACTION_MOVE -> { windowParams.x = startX + (e.rawX - touchX).toInt(); windowParams.y = startY + (e.rawY - touchY).toInt(); windowManager?.updateViewLayout(rootView, windowParams) }
+                    MotionEvent.ACTION_DOWN -> { 
+                        startX = windowParams.x; startY = windowParams.y
+                        touchX = e.rawX; touchY = e.rawY
+                        isDragging = false
+                    }
+                    MotionEvent.ACTION_MOVE -> { 
+                        val dx = e.rawX - touchX
+                        val dy = e.rawY - touchY
+                        if (abs(dx) > 10 || abs(dy) > 10) {
+                            isDragging = true
+                            windowParams.x = startX + dx.toInt()
+                            windowParams.y = startY + dy.toInt()
+                            windowManager?.updateViewLayout(rootView, windowParams) 
+                        }
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (isDragging) {
+                            val center = windowParams.x + (windowParams.width / 2)
+                            if (center < screenWidth / 2) windowParams.x = 0
+                            else windowParams.x = screenWidth - windowParams.width
+                            windowManager?.updateViewLayout(rootView, windowParams)
+                        } else {
+                            toggleMinimize()
+                        }
+                    }
                 }
                 true
             }
@@ -135,7 +158,6 @@ class FloatingWindowService : Service() {
         } else {
             web?.visibility = View.VISIBLE
             controlsLayout?.visibility = View.VISIBLE
-            
             (rootView?.getChildAt(0) as? View)?.visibility = View.VISIBLE
             
             windowParams.width = (320 * dp).toInt()
