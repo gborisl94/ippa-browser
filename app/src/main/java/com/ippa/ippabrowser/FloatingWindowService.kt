@@ -6,6 +6,9 @@ import android.content.*
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.IBinder
 import android.provider.Settings
 import android.view.*
@@ -48,6 +51,19 @@ class FloatingWindowService : Service() {
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true; settings.mediaPlaybackRequiresUserGesture = false
             settings.userAgentString = WebSettings.getDefaultUserAgent(this@FloatingWindowService).replace("; wv", "")
             webChromeClient = WebChromeClient()
+            
+            // Download Listener pour la fenêtre flottante
+            setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+                val request = DownloadManager.Request(Uri.parse(url))
+                request.addRequestHeader("User-Agent", userAgent)
+                request.addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url))
+                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, URLUtil.guessFileName(url, contentDisposition, mimetype))
+                val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                dm.enqueue(request)
+                Toast.makeText(this@FloatingWindowService, "Téléchargement lancé...", Toast.LENGTH_SHORT).show()
+            }
+            
             webViewClient = object : WebViewClient() { override fun onPageFinished(view: WebView?, u: String?) { view?.evaluateJavascript(startScript(startTime), null) } }
         }
         web = webView
@@ -64,13 +80,17 @@ class FloatingWindowService : Service() {
         controls.addView(makeButton("+10s") { js("v.currentTime=v.currentTime+10;") }, LinearLayout.LayoutParams(0, btnH, 1f))
         speedBtn = makeButton("x1") { toggleSpeed() }; controls.addView(speedBtn, LinearLayout.LayoutParams(0, btnH, 1f))
         controls.addView(makeButton("Flux") { showStreams() }, LinearLayout.LayoutParams(0, btnH, 1f))
+        
+        // BOUTON DL (Télécharger) DANS LA FENÊTRE FLOTTANTE
+        controls.addView(makeButton("DL") { 
+            js("var urls=[];document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);});if(urls.length>0){window.open(urls[0], '_blank');}else{alert('Aucun flux téléchargeable.');}") 
+        }, LinearLayout.LayoutParams(0, btnH, 1f))
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK) }
         root.addView(bar, LinearLayout.LayoutParams(-1, (36*dp).toInt()))
         root.addView(webView, LinearLayout.LayoutParams(-1, (180*dp).toInt()))
         root.addView(controls, LinearLayout.LayoutParams(-1, btnH))
         
-        // --- POIGNÉE DE REDIMENSIONNEMENT ---
         val resizeHandle = View(this).apply { setBackgroundColor(Color.argb(100, 255, 255, 255)) }
         root.addView(resizeHandle, LinearLayout.LayoutParams((24*dp).toInt(), (24*dp).toInt()))
         rootView = root
@@ -79,7 +99,6 @@ class FloatingWindowService : Service() {
 
         var startX = 0; var startY = 0; var touchX = 0f; var touchY = 0f
         bar.setOnTouchListener { _, e -> when(e.actionMasked) { MotionEvent.ACTION_DOWN -> { startX = lp.x; startY = lp.y; touchX = e.rawX; touchY = e.rawY }; MotionEvent.ACTION_MOVE -> { lp.x = startX + (e.rawX - touchX).toInt(); lp.y = startY + (e.rawY - touchY).toInt(); manager.updateViewLayout(root, lp) } }; true }
-        
         resizeHandle.setOnTouchListener { _, e -> when(e.actionMasked) { MotionEvent.ACTION_DOWN -> { initialWidth = root.width; initialHeight = root.height; initialTouchX = e.rawX; initialTouchY = e.rawY }; MotionEvent.ACTION_MOVE -> { lp.width = (initialWidth + (e.rawX - initialTouchX).toInt()).coerceAtLeast((200*dp).toInt()); lp.height = (initialHeight + (e.rawY - initialTouchY).toInt()).coerceAtLeast((150*dp).toInt()); manager.updateViewLayout(root, lp) } }; true }
 
         manager.addView(root, lp); webView.loadUrl(url)
@@ -88,11 +107,7 @@ class FloatingWindowService : Service() {
     private fun makeButton(label: String, onClick: () -> Unit): TextView = TextView(this).apply { text = label; setTextColor(Color.WHITE); textSize = 12f; gravity = Gravity.CENTER; setOnClickListener { onClick() } }
     private fun js(code: String) { web?.evaluateJavascript("(function(){var v=document.querySelector('video');if(!v){return;}$code})();", null) }
     private fun toggleSpeed() { fast = !fast; speedBtn?.text = if (fast) "x2" else "x1"; js("v.playbackRate=${if (fast) 2 else 1};") }
-    
-    private fun showStreams() { 
-        web?.evaluateJavascript("(function(){var urls=[];document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);if(v.currentSrc)urls.push(v.currentSrc);});document.querySelectorAll('source').forEach(function(s){if(s.src)urls.push(s.src);});if(urls.length===0){alert('Aucun flux direct.');return;}alert('Flux :\\n' + [...new Set(urls)].join('\\n'));})();", null) 
-    }
-    
+    private fun showStreams() { web?.evaluateJavascript("(function(){var urls=[];document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);if(v.currentSrc)urls.push(v.currentSrc);});document.querySelectorAll('source').forEach(function(s){if(s.src)urls.push(s.src);});if(urls.length===0){alert('Aucun flux direct.');return;}alert('Flux :\\n' + [...new Set(urls)].join('\\n'));})();", null) }
     private fun startScript(time: Double): String = "(function(){var n=0;var i=setInterval(function(){var v=document.querySelector('video');n++;if(v){clearInterval(i);try{v.currentTime=$time;}catch(e){}v.playbackRate=${if (fast) 2 else 1};v.play();}else if(n>40){clearInterval(i);}},500);})();"
     
     private fun toggleMinimize() {
@@ -103,7 +118,6 @@ class FloatingWindowService : Service() {
     }
     
     private fun removeWindow() { rootView?.let { try { windowManager?.removeView(it) } catch (_: Exception) {} }; web?.destroy(); web = null; rootView = null }
-    
     override fun onDestroy() { removeWindow(); super.onDestroy() }
     
     companion object { 
