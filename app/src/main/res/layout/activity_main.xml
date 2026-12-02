@@ -1,128 +1,278 @@
-<?xml version="1.0" encoding="utf-8"?>
-<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent">
+package com.ippa.ippabrowser
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:orientation="vertical">
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
+import android.view.View
+import android.view.inputmethod.InputMethodManager
+import android.webkit.*
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.LinearLayoutManager
+import com.google.android.material.tabs.TabLayout
+import com.ippa.ippabrowser.data.AppDatabase
+import com.ippa.ippabrowser.data.HistoryEntity
+import com.ippa.ippabrowser.databinding.ActivityMainBinding
+import kotlinx.coroutines.launch
 
-        <!-- 1. LES ONGLETS (Tabs) -->
-        <com.google.android.material.tabs.TabLayout
-            android:id="@+id/tabLayout"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            app:tabMode="fixed"
-            app:tabGravity="fill"
-            app:tabIndicatorColor="?attr/colorPrimary"
-            app:tabSelectedTextColor="?attr/colorPrimary">
+class MainActivity : AppCompatActivity() {
+    private lateinit var b: ActivityMainBinding
+    private val dao by lazy { AppDatabase.get(this).historyDao() }
+    private val adapter = HistoryAdapter(onClick = { open(it.url) }, onLongClick = { confirmDelete(it) })
+    private var customView: View? = null
+    private var customCallback: WebChromeClient.CustomViewCallback? = null
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
-            <com.google.android.material.tabs.TabItem
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Navigateur" />
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        b = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(b.root)
+        b.historyList.layoutManager = LinearLayoutManager(this)
+        b.historyList.adapter = adapter
 
-            <com.google.android.material.tabs.TabItem
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Flux" />
+        // --- GESTION DES ONGLETS ---
+        b.tabLayout.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab: TabLayout.Tab?) {
+                when (tab?.position) {
+                    0 -> showHistory() // Onglet Navigateur (affiche l'historique par défaut)
+                    1 -> showStreams() // Onglet Flux
+                    2 -> showDownloads() // Onglet Téléchargements
+                }
+            }
+            override fun onTabUnselected(tab: TabLayout.Tab?) {}
+            override fun onTabReselected(tab: TabLayout.Tab?) {}
+        })
+
+        val s = b.webView.settings
+        s.javaScriptEnabled = true; s.domStorageEnabled = true; s.mediaPlaybackRequiresUserGesture = false
+        s.loadWithOverviewMode = true; s.useWideViewPort = true; s.setSupportZoom(true)
+        s.builtInZoomControls = true; s.displayZoomControls = false
+        s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        s.userAgentString = WebSettings.getDefaultUserAgent(this).replace("; wv", "")
+        CookieManager.getInstance().setAcceptThirdPartyCookies(b.webView, true)
+
+        b.webView.addJavascriptInterface(object {
+            @JavascriptInterface
+            fun saveYouTubeVideo(videoUrl: String, videoTitle: String) {
+                runOnUiThread { record(videoUrl, videoTitle) }
+            }
+        }, "AndroidHistory")
+
+        b.webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            val request = DownloadManager.Request(Uri.parse(url))
+            request.addRequestHeader("User-Agent", userAgent)
+            request.addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url))
+            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, URLUtil.guessFileName(url, contentDisposition, mimetype))
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(request)
+            Toast.makeText(this, "Téléchargement en cours...", Toast.LENGTH_SHORT).show()
+        }
+
+        b.webView.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                b.progress.isVisible = true
+                if (url != null) b.urlInput.setText(url)
+            }
+            override fun onPageFinished(view: WebView?, url: String?) {
+                b.progress.isVisible = false
+                record(url, view?.title)
                 
-            <com.google.android.material.tabs.TabItem
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Téléchargements" />
-        </com.google.android.material.tabs.TabLayout>
+                if (url?.contains("youtube.com") == true) {
+                    view?.evaluateJavascript(
+                        "(function() {" +
+                        "  var checkTitle = setInterval(function() {" +
+                        "    var title = document.title;" +
+                        "    if (title && title !== 'YouTube' && title.length > 5) {" +
+                        "      clearInterval(checkTitle);" +
+                        "      if (window.AndroidHistory) {" +
+                        "        window.AndroidHistory.saveYouTubeVideo(window.location.href, title);" +
+                        "      }" +
+                        "    }" +
+                        "  }, 1000);" +
+                        "})();", null
+                    )
+                }
+            }
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val u = request?.url ?: return false
+                return when (u.scheme) {
+                    "http", "https", "file", "about", "data", "blob", "javascript" -> false
+                    else -> { try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Exception) {}; true }
+                }
+            }
+        }
 
-        <!-- 2. LA BARRE DE RECHERCHE -->
-        <EditText
-            android:id="@+id/urlInput"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginHorizontal="8dp"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_search"
-            android:hint="Rechercher ou saisir une adresse"
-            android:imeOptions="actionGo"
-            android:inputType="textUri"
-            android:paddingHorizontal="16dp"
-            android:singleLine="true" />
+        b.webView.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                b.progress.progress = newProgress
+                b.progress.isVisible = newProgress < 100
+            }
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (customView != null || view == null) { callback?.onCustomViewHidden(); return }
+                customView = view; customCallback = callback
+                b.fullscreen.addView(view); b.fullscreen.isVisible = true
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    hide(WindowInsetsCompat.Type.systemBars())
+                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            }
+            override fun onHideCustomView() { hideCustomView() }
+        }
 
-        <!-- 3. LES BOUTONS -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginHorizontal="8dp"
-            android:layout_marginTop="8dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+        b.urlInput.setOnEditorActionListener { _, _, _ -> submit(); true }
+        b.goBtn.setOnClickListener { submit() }
+        b.floatBtn.setOnClickListener { startFloating() }
 
-            <Button
-                android:id="@+id/goBtn"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:layout_marginEnd="4dp"
-                android:minWidth="0dp"
-                android:text="OK" />
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    customView != null -> hideCustomView()
+                    b.webView.isVisible && b.webView.canGoBack() -> b.webView.goBack()
+                    b.webView.isVisible -> showHistory()
+                    else -> { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+                }
+            }
+        })
 
-            <Button
-                android:id="@+id/floatBtn"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:layout_marginEnd="4dp"
-                android:minWidth="0dp"
-                android:text="Flottant" />
-        </LinearLayout>
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                dao.observeAll().collect { list ->
+                    adapter.submitList(list)
+                    b.emptyText.isVisible = list.isEmpty()
+                }
+            }
+        }
 
-        <ProgressBar
-            android:id="@+id/progress"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="match_parent"
-            android:layout_height="3dp"
-            android:layout_marginTop="4dp"
-            android:max="100"
-            android:visibility="gone" />
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        showHistory()
+        handleIntent(intent)
+    }
 
-        <!-- 4. CONTENU (WebView ou Historique) -->
-        <FrameLayout
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1">
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleIntent(intent) }
+    override fun onDestroy() { b.webView.destroy(); super.onDestroy() }
+    private fun handleIntent(i: Intent?) { val data = i?.data; if (i?.action == Intent.ACTION_VIEW && data != null) open(data.toString()) }
 
-            <WebView
-                android:id="@+id/webView"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:visibility="gone" />
+    private fun submit() {
+        val text = b.urlInput.text.toString()
+        if (text.isBlank()) return
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(b.urlInput.windowToken, 0)
+        open(text)
+    }
 
-            <FrameLayout
-                android:id="@+id/historyPane"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent">
+    private fun open(input: String) {
+        val text = input.trim()
+        if (text.isEmpty()) return
+        val url = when {
+            text.startsWith("http://") || text.startsWith("https://") -> text
+            text.contains(" ") || !text.contains(".") -> "https://www.google.com/search?q=" + Uri.encode(text)
+            else -> "https://$text"
+        }
+        b.webView.isVisible = true; b.historyPane.isVisible = false; b.webView.loadUrl(url)
+    }
 
-                <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/historyList"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent" />
+    private fun showHistory() {
+        b.webView.isVisible = false; b.historyPane.isVisible = true; b.progress.isVisible = false; b.urlInput.setText("")
+    }
 
-                <TextView
-                    android:id="@+id/emptyText"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center"
-                    android:text="Aucun historique"
-                    android:visibility="gone" />
-            </FrameLayout>
-        </FrameLayout>
-    </LinearLayout>
+    // Action pour l'onglet Flux
+    private fun showStreams() {
+        b.webView.isVisible = true; b.historyPane.isVisible = false
+        b.webView.evaluateJavascript(
+            "(function(){" +
+            "var urls=[];" +
+            "document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);if(v.currentSrc)urls.push(v.currentSrc);});" +
+            "document.querySelectorAll('source').forEach(function(s){if(s.src)urls.push(s.src);});" +
+            "if(urls.length===0){alert('Aucun flux direct.');return;}" +
+            "alert('Flux :\\n' + [...new Set(urls)].join('\\n'));" +
+            "})();", null
+        )
+    }
 
-    <FrameLayout
-        android:id="@+id/fullscreen"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="#000"
-        android:visibility="gone" />
-</androidx.coordinatorlayout.widget.CoordinatorLayout>
+    // Action pour l'onglet Téléchargements
+    private fun showDownloads() {
+        b.webView.isVisible = true; b.historyPane.isVisible = false
+        b.webView.evaluateJavascript(
+            "(function(){" +
+            "var urls=[];" +
+            "document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);});" +
+            "if(urls.length > 0) {" +
+            "  window.open(urls[0], '_blank');" + 
+            "} else {" +
+            "  alert('Aucun flux direct téléchargeable.');" +
+            "}" +
+            "})();", null
+        )
+    }
+
+    private fun hideCustomView() {
+        if (customView == null) return
+        b.fullscreen.removeAllViews(); b.fullscreen.isVisible = false
+        WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+        customCallback?.onCustomViewHidden(); customView = null; customCallback = null
+    }
+
+    private fun record(url: String?, title: String?) {
+        if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return
+        lifecycleScope.launch {
+            val t = title?.takeIf { it.isNotBlank() } ?: Uri.parse(url).host ?: url
+            val now = System.currentTimeMillis()
+            val last = dao.last()
+            if (last != null && last.url == url && now - last.visitedAt < 30 * 60_000L) {
+                dao.update(last.copy(title = t, visitedAt = now))
+            } else {
+                dao.insert(HistoryEntity(url = url, title = t, visitedAt = now))
+            }
+        }
+    }
+
+    private fun confirmDelete(e: HistoryEntity) {
+        AlertDialog.Builder(this).setTitle(e.title).setItems(arrayOf("Supprimer cet élément", "Effacer tout l'historique")) { _, i ->
+            lifecycleScope.launch { if (i == 0) dao.delete(e) else dao.clear() }
+        }.show()
+    }
+
+    private fun startFloating() {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Autorise « Afficher par-dessus les autres applis »", Toast.LENGTH_LONG).show()
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            return
+        }
+        val url = b.webView.url
+        if (!b.webView.isVisible || url.isNullOrBlank()) { 
+            Toast.makeText(this, "Ouvre d'abord une page avec une vidéo", Toast.LENGTH_SHORT).show()
+            return 
+        }
+        
+        b.webView.evaluateJavascript("(function(){var v=document.querySelector('video');if(!v){return 0;}var t=v.currentTime;v.pause();return t;})()") { r ->
+            val t = r?.toDoubleOrNull() ?: 0.0
+            val i = Intent(this, FloatingWindowService::class.java)
+                .putExtra(FloatingWindowService.EXTRA_URL, url)
+                .putExtra(FloatingWindowService.EXTRA_TIME, t)
+            ContextCompat.startForegroundService(this, i)
+        }
+    }
+}
