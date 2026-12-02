@@ -34,6 +34,10 @@ import com.ippa.ippabrowser.data.AppDatabase
 import com.ippa.ippabrowser.data.HistoryEntity
 import com.ippa.ippabrowser.databinding.ActivityMainBinding
 import kotlinx.coroutines.launch
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : AppCompatActivity() {
     private lateinit var b: ActivityMainBinding
@@ -42,6 +46,8 @@ class MainActivity : AppCompatActivity() {
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private var downloadThread: Thread? = null
+    private var isDownloading = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,7 +58,6 @@ class MainActivity : AppCompatActivity() {
         b.historyList.layoutManager = LinearLayoutManager(this)
         b.historyList.adapter = adapter
 
-        // --- CONFIGURATION DES ONGLETS ---
         b.tabLayout.addTab(b.tabLayout.newTab().setText("Navigateur"))
         b.tabLayout.addTab(b.tabLayout.newTab().setText("Flux"))
         b.tabLayout.addTab(b.tabLayout.newTab().setText("Téléchargements"))
@@ -76,6 +81,11 @@ class MainActivity : AppCompatActivity() {
         s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         s.userAgentString = WebSettings.getDefaultUserAgent(this).replace("; wv", "")
         CookieManager.getInstance().setAcceptThirdPartyCookies(b.webView, true)
+
+        // --- GESTIONNAIRE DE TÉLÉCHARGEMENT INTERNE ---
+        b.webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            startInternalDownload(url, userAgent, contentDisposition, mimetype)
+        }
 
         b.webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
@@ -105,6 +115,14 @@ class MainActivity : AppCompatActivity() {
         b.urlInput.setOnEditorActionListener { _, _, _ -> submit(); true }
         b.goBtn.setOnClickListener { submit() }
         b.floatBtn.setOnClickListener { startFloating() }
+        
+        // Annulation du téléchargement
+        b.btnCancelDownload.setOnClickListener {
+            isDownloading = false
+            downloadThread?.interrupt()
+            b.downloadBar.isVisible = false
+            Toast.makeText(this, "Téléchargement annulé", Toast.LENGTH_SHORT).show()
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -124,6 +142,65 @@ class MainActivity : AppCompatActivity() {
         }
 
         showHistory()
+    }
+
+    // --- FONCTION DE TÉLÉCHARGEMENT INTERNE (Style Phoenix) ---
+    private fun startInternalDownload(url: String, userAgent: String, contentDisposition: String, mimetype: String) {
+        if (isDownloading) {
+            Toast.makeText(this, "Un téléchargement est déjà en cours", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        isDownloading = true
+        b.downloadBar.isVisible = true
+        b.downloadProgress.progress = 0
+        val fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
+        b.downloadText.text = "Téléchargement : $fileName"
+
+        downloadThread = Thread {
+            try {
+                val connection = URL(url).openConnection() as HttpURLConnection
+                connection.setRequestProperty("User-Agent", userAgent)
+                CookieManager.getInstance().getCookie(url)?.let { connection.setRequestProperty("Cookie", it) }
+                connection.connect()
+
+                val fileLength = connection.contentLength
+                val downloadDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                val file = File(downloadDir, fileName)
+                val output = FileOutputStream(file)
+
+                val input = connection.inputStream
+                val buffer = ByteArray(4096)
+                var total: Long = 0
+                var count: Int
+                while (input.read(buffer).also { count = it } != -1) {
+                    if (!isDownloading) break
+                    total += count
+                    if (fileLength > 0) {
+                        val progress = (total * 100 / fileLength).toInt()
+                        runOnUiThread { b.downloadProgress.progress = progress }
+                    }
+                    output.write(buffer, 0, count)
+                }
+                output.close()
+                input.close()
+
+                runOnUiThread {
+                    if (isDownloading) {
+                        b.downloadText.text = "Téléchargé : $fileName"
+                        Toast.makeText(this, "Téléchargement terminé !", Toast.LENGTH_LONG).show()
+                    }
+                    isDownloading = false
+                    b.downloadBar.postDelayed({ b.downloadBar.isVisible = false }, 3000)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    b.downloadText.text = "Erreur de téléchargement"
+                    isDownloading = false
+                    b.downloadBar.postDelayed({ b.downloadBar.isVisible = false }, 3000)
+                }
+            }
+        }.start()
     }
 
     private fun submit() {
