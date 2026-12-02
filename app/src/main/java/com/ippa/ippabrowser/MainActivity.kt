@@ -58,7 +58,6 @@ class MainActivity : AppCompatActivity() {
         s.userAgentString = WebSettings.getDefaultUserAgent(this).replace("; wv", "")
         CookieManager.getInstance().setAcceptThirdPartyCookies(b.webView, true)
 
-        // --- PONT JAVASCRIPT POUR YOUTUBE ---
         b.webView.addJavascriptInterface(object {
             @JavascriptInterface
             fun saveYouTubeVideo(videoUrl: String, videoTitle: String) {
@@ -66,7 +65,6 @@ class MainActivity : AppCompatActivity() {
             }
         }, "AndroidHistory")
 
-        // --- MODE OFFLINE : GESTIONNAIRE DE TÉLÉCHARGEMENT ---
         b.webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             val request = DownloadManager.Request(Uri.parse(url))
             request.addRequestHeader("User-Agent", userAgent)
@@ -87,7 +85,6 @@ class MainActivity : AppCompatActivity() {
                 b.progress.isVisible = false
                 record(url, view?.title)
                 
-                // Détection spécifique pour YouTube
                 if (url?.contains("youtube.com") == true) {
                     view?.evaluateJavascript(
                         "(function() {" +
@@ -138,6 +135,32 @@ class MainActivity : AppCompatActivity() {
         b.urlInput.setOnEditorActionListener { _, _, _ -> submit(); true }
         b.goBtn.setOnClickListener { submit() }
         b.floatBtn.setOnClickListener { startFloating() }
+        
+        b.fluxBtn.setOnClickListener {
+            b.webView.evaluateJavascript(
+                "(function(){" +
+                "var urls=[];" +
+                "document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);if(v.currentSrc)urls.push(v.currentSrc);});" +
+                "document.querySelectorAll('source').forEach(function(s){if(s.src)urls.push(s.src);});" +
+                "if(urls.length===0){alert('Aucun flux direct.');return;}" +
+                "alert('Flux :\\n' + [...new Set(urls)].join('\\n'));" +
+                "})();", null
+            )
+        }
+
+        b.dlBtn.setOnClickListener {
+            b.webView.evaluateJavascript(
+                "(function(){" +
+                "var urls=[];" +
+                "document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);});" +
+                "if(urls.length > 0) {" +
+                "  window.open(urls[0], '_blank');" + 
+                "} else {" +
+                "  alert('Aucun flux direct téléchargeable.');" +
+                "}" +
+                "})();", null
+            )
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -205,7 +228,6 @@ class MainActivity : AppCompatActivity() {
             val t = title?.takeIf { it.isNotBlank() } ?: Uri.parse(url).host ?: url
             val now = System.currentTimeMillis()
             val last = dao.last()
-            // Si l'URL existe déjà et date de moins de 30 mins, on met à jour le titre (utile pour YouTube)
             if (last != null && last.url == url && now - last.visitedAt < 30 * 60_000L) {
                 dao.update(last.copy(title = t, visitedAt = now))
             } else {
