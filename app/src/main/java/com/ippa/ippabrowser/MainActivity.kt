@@ -2,6 +2,7 @@ package com.ippa.ippabrowser
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -9,15 +10,11 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.Settings
 import android.view.View
 import android.view.inputmethod.InputMethodManager
-import android.webkit.CookieManager
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.webkit.*
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,62 +35,68 @@ import com.ippa.ippabrowser.databinding.ActivityMainBinding
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
-
     private lateinit var b: ActivityMainBinding
     private val dao by lazy { AppDatabase.get(this).historyDao() }
-    private val adapter = HistoryAdapter(
-        onClick = { open(it.url) },
-        onLongClick = { confirmDelete(it) }
-    )
-
+    private val adapter = HistoryAdapter(onClick = { open(it.url) }, onLongClick = { confirmDelete(it) })
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
-
-    private val notifPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
-
         b.historyList.layoutManager = LinearLayoutManager(this)
         b.historyList.adapter = adapter
 
-        // ----- WebView : JavaScript, DOM Storage, lecture vidéo automatique
         val s = b.webView.settings
-        s.javaScriptEnabled = true
-        s.domStorageEnabled = true
-        s.mediaPlaybackRequiresUserGesture = false
-        s.loadWithOverviewMode = true
-        s.useWideViewPort = true
-        s.setSupportZoom(true)
-        s.builtInZoomControls = true
-        s.displayZoomControls = false
+        s.javaScriptEnabled = true; s.domStorageEnabled = true; s.mediaPlaybackRequiresUserGesture = false
+        s.loadWithOverviewMode = true; s.useWideViewPort = true; s.setSupportZoom(true)
+        s.builtInZoomControls = true; s.displayZoomControls = false
         s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         s.userAgentString = WebSettings.getDefaultUserAgent(this).replace("; wv", "")
         CookieManager.getInstance().setAcceptThirdPartyCookies(b.webView, true)
+
+        // --- MODE OFFLINE : GESTIONNAIRE DE TÉLÉCHARGEMENT ---
+        b.webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            val request = DownloadManager.Request(Uri.parse(url))
+            request.addRequestHeader("User-Agent", userAgent)
+            request.addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url))
+            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, URLUtil.guessFileName(url, contentDisposition, mimetype))
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(request)
+            Toast.makeText(this, "Téléchargement en cours...", Toast.LENGTH_SHORT).show()
+        }
 
         b.webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 b.progress.isVisible = true
                 if (url != null) b.urlInput.setText(url)
             }
-
             override fun onPageFinished(view: WebView?, url: String?) {
                 b.progress.isVisible = false
                 record(url, view?.title)
+                
+                // --- YOUTUBE : FORCER L'AFFICHAGE DU BOUTON TÉLÉCHARGER ---
+                if (url?.contains("youtube.com") == true) {
+                    view?.evaluateJavascript(
+                        "(function() {" +
+                        "  var style = document.createElement('style');" +
+                        "  style.innerHTML = '.ytp-chrome-bottom { display: block !important; } .ytp-gradient-bottom { display: block !important; }';" +
+                        "  document.head.appendChild(style);" +
+                        "  var buttons = document.querySelectorAll('[aria-label=\"Download\"], [aria-label=\"Télécharger\"]');" +
+                        "  buttons.forEach(function(btn) { btn.style.display = 'block'; btn.style.visibility = 'visible'; });" +
+                        "})();", null
+                    )
+                }
             }
-
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val u = request?.url ?: return false
                 return when (u.scheme) {
                     "http", "https", "file", "about", "data", "blob", "javascript" -> false
-                    else -> {
-                        try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Exception) {}
-                        true
-                    }
+                    else -> { try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Exception) {}; true }
                 }
             }
         }
@@ -103,48 +106,33 @@ class MainActivity : AppCompatActivity() {
                 b.progress.progress = newProgress
                 b.progress.isVisible = newProgress < 100
             }
-
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                if (customView != null || view == null) {
-                    callback?.onCustomViewHidden()
-                    return
-                }
-                customView = view
-                customCallback = callback
-                b.fullscreen.addView(view)
-                b.fullscreen.isVisible = true
+                if (customView != null || view == null) { callback?.onCustomViewHidden(); return }
+                customView = view; customCallback = callback
+                b.fullscreen.addView(view); b.fullscreen.isVisible = true
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     hide(WindowInsetsCompat.Type.systemBars())
                     systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 }
             }
-
-            override fun onHideCustomView() {
-                hideCustomView()
-            }
+            override fun onHideCustomView() { hideCustomView() }
         }
 
-        // ----- Barre du haut
         b.urlInput.setOnEditorActionListener { _, _, _ -> submit(); true }
         b.goBtn.setOnClickListener { submit() }
         b.floatBtn.setOnClickListener { startFloating() }
 
-        // ----- Retour
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
                     customView != null -> hideCustomView()
                     b.webView.isVisible && b.webView.canGoBack() -> b.webView.goBack()
                     b.webView.isVisible -> showHistory()
-                    else -> {
-                        isEnabled = false
-                        onBackPressedDispatcher.onBackPressed()
-                    }
+                    else -> { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
                 }
             }
         })
 
-        // ----- Historique illimité affiché sur l'accueil
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 dao.observeAll().collect { list ->
@@ -154,38 +142,21 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-
         showHistory()
         handleIntent(intent)
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        handleIntent(intent)
-    }
-
-    override fun onDestroy() {
-        b.webView.destroy()
-        super.onDestroy()
-    }
-
-    private fun handleIntent(i: Intent?) {
-        val data = i?.data
-        if (i?.action == Intent.ACTION_VIEW && data != null) open(data.toString())
-    }
-
-    // ---------- Navigation ----------
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleIntent(intent) }
+    override fun onDestroy() { b.webView.destroy(); super.onDestroy() }
+    private fun handleIntent(i: Intent?) { val data = i?.data; if (i?.action == Intent.ACTION_VIEW && data != null) open(data.toString()) }
 
     private fun submit() {
         val text = b.urlInput.text.toString()
         if (text.isBlank()) return
-        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
-            .hideSoftInputFromWindow(b.urlInput.windowToken, 0)
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(b.urlInput.windowToken, 0)
         open(text)
     }
 
@@ -194,33 +165,22 @@ class MainActivity : AppCompatActivity() {
         if (text.isEmpty()) return
         val url = when {
             text.startsWith("http://") || text.startsWith("https://") -> text
-            text.contains(" ") || !text.contains(".") ->
-                "https://www.google.com/search?q=" + Uri.encode(text)
+            text.contains(" ") || !text.contains(".") -> "https://www.google.com/search?q=" + Uri.encode(text)
             else -> "https://$text"
         }
-        b.webView.isVisible = true
-        b.historyPane.isVisible = false
-        b.webView.loadUrl(url)
+        b.webView.isVisible = true; b.historyPane.isVisible = false; b.webView.loadUrl(url)
     }
 
     private fun showHistory() {
-        b.webView.isVisible = false
-        b.historyPane.isVisible = true
-        b.progress.isVisible = false
-        b.urlInput.setText("")
+        b.webView.isVisible = false; b.historyPane.isVisible = true; b.progress.isVisible = false; b.urlInput.setText("")
     }
 
     private fun hideCustomView() {
         if (customView == null) return
-        b.fullscreen.removeAllViews()
-        b.fullscreen.isVisible = false
+        b.fullscreen.removeAllViews(); b.fullscreen.isVisible = false
         WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
-        customCallback?.onCustomViewHidden()
-        customView = null
-        customCallback = null
+        customCallback?.onCustomViewHidden(); customView = null; customCallback = null
     }
-
-    // ---------- Historique ----------
 
     private fun record(url: String?, title: String?) {
         if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return
@@ -228,41 +188,27 @@ class MainActivity : AppCompatActivity() {
             val t = title?.takeIf { it.isNotBlank() } ?: Uri.parse(url).host ?: url
             val now = System.currentTimeMillis()
             val last = dao.last()
-            if (last != null && last.url == url && now - last.visitedAt < 30 * 60_000L) {
-                dao.update(last.copy(title = t, visitedAt = now))
-            } else {
-                dao.insert(HistoryEntity(url = url, title = t, visitedAt = now))
-            }
+            if (last != null && last.url == url && now - last.visitedAt < 30 * 60_000L) dao.update(last.copy(title = t, visitedAt = now))
+            else dao.insert(HistoryEntity(url = url, title = t, visitedAt = now))
         }
     }
 
     private fun confirmDelete(e: HistoryEntity) {
-        AlertDialog.Builder(this)
-            .setTitle(e.title)
-            .setItems(arrayOf("Supprimer cet élément", "Effacer tout l'historique")) { _, i ->
-                lifecycleScope.launch {
-                    if (i == 0) dao.delete(e) else dao.clear()
-                }
-            }
-            .show()
+        AlertDialog.Builder(this).setTitle(e.title).setItems(arrayOf("Supprimer cet élément", "Effacer tout l'historique")) { _, i ->
+            lifecycleScope.launch { if (i == 0) dao.delete(e) else dao.clear() }
+        }.show()
     }
-
-    // ---------- Fenêtre flottante ----------
 
     private fun startFloating() {
         if (!Settings.canDrawOverlays(this)) {
-            toast("Autorise « Afficher par-dessus les autres applis », puis réessaie")
+            Toast.makeText(this, "Autorise « Afficher par-dessus les autres applis »", Toast.LENGTH_LONG).show()
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             return
         }
         val url = b.webView.url
-        if (!b.webView.isVisible || url.isNullOrBlank()) {
-            toast("Ouvre d'abord une page avec une vidéo")
-            return
-        }
-        b.webView.evaluateJavascript(
-            "(function(){var v=document.querySelector('video');if(!v){return 0;}var t=v.currentTime;v.pause();return t;})()"
-        ) { r ->
+        if (!b.webView.isVisible || url.isNullOrBlank()) { Toast.makeText(this, "Ouvre d'abord une page avec une vidéo", Toast.LENGTH_SHORT).show(); return }
+        
+        b.webView.evaluateJavascript("(function(){var v=document.querySelector('video');if(!v){return 0;}var t=v.currentTime;v.pause();return t;})()") { r ->
             val t = r?.toDoubleOrNull() ?: 0.0
             val i = Intent(this, FloatingWindowService::class.java)
                 .putExtra(FloatingWindowService.EXTRA_URL, url)
@@ -270,6 +216,4 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.startForegroundService(this, i)
         }
     }
-
-    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 }
