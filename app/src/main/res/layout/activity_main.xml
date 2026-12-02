@@ -21,14 +21,11 @@
                 android:layout_height="44dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_search"
-                android:hint="Rechercher ou saisir une adresse"
+                android:hint="Rechercher"
                 android:imeOptions="actionGo"
-                android:importantForAutofill="no"
                 android:inputType="textUri"
                 android:paddingHorizontal="16dp"
-                android:selectAllOnFocus="true"
-                android:singleLine="true"
-                android:textSize="15sp" />
+                android:singleLine="true" />
 
             <Button
                 android:id="@+id/goBtn"
@@ -45,6 +42,22 @@
                 android:layout_marginStart="4dp"
                 android:minWidth="0dp"
                 android:text="Flottant" />
+                
+            <Button
+                android:id="@+id/fluxBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:minWidth="0dp"
+                android:text="Flux" />
+
+            <Button
+                android:id="@+id/dlBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:minWidth="0dp"
+                android:text="DL" />
         </LinearLayout>
 
         <ProgressBar
@@ -81,9 +94,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_gravity="center"
-                    android:padding="24dp"
-                    android:text="Aucun historique pour le moment"
-                    android:textColor="?android:attr/textColorSecondary"
+                    android:text="Aucun historique"
                     android:visibility="gone" />
             </FrameLayout>
         </FrameLayout>
@@ -93,6 +104,6 @@
         android:id="@+id/fullscreen"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#000000"
+        android:background="#000"
         android:visibility="gone" />
 </FrameLayout>
