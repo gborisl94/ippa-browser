@@ -24,12 +24,13 @@ class FloatingWindowService : Service() {
     private var controlsLayout: LinearLayout? = null
     private var fast = false
     private var isMinimized = false
-    private var initialWidth = 0; private var initialHeight = 0
-    private var initialTouchX = 0f; private var initialTouchY = 0f
+    private var isResizing = false
     
     private lateinit var windowParams: WindowManager.LayoutParams
     private var startX = 0; private var startY = 0; private var touchX = 0f; private var touchY = 0f
     private var isDragging = false
+    private var initialWidth = 0
+    private var initialHeight = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -52,7 +53,7 @@ class FloatingWindowService : Service() {
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun showWindow(url: String, startTime: Double) {
-        removeWindow(); fast = false; isMinimized = false
+        removeWindow(); fast = false; isMinimized = false; isResizing = false
         val dp = resources.displayMetrics.density; val manager = getSystemService(Context.WINDOW_SERVICE) as WindowManager; windowManager = manager
         
         val webView = WebView(this).apply {
@@ -63,8 +64,13 @@ class FloatingWindowService : Service() {
         }
         web = webView
 
+        // --- BARRE DU HAUT ---
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(0xFF222222.toInt()) }
         bar.addView(TextView(this).apply { text = "≡ Ippa"; setTextColor(Color.WHITE); textSize = 12f }, LinearLayout.LayoutParams(0, -2, 1f))
+        
+        // Bouton Redimensionner (Symbole ⤢)
+        bar.addView(Button(this).apply { text = "⤢"; setTextColor(Color.WHITE); setBackgroundColor(Color.TRANSPARENT); setOnClickListener { toggleResizeMode() } }, LinearLayout.LayoutParams((44*dp).toInt(), (36*dp).toInt()))
+        
         bar.addView(Button(this).apply { text = "_"; setTextColor(Color.WHITE); setBackgroundColor(Color.TRANSPARENT); setOnClickListener { toggleMinimize() } }, LinearLayout.LayoutParams((44*dp).toInt(), (36*dp).toInt()))
         bar.addView(Button(this).apply { text = "X"; setTextColor(Color.WHITE); setBackgroundColor(Color.TRANSPARENT); setOnClickListener { stopSelf() } }, LinearLayout.LayoutParams((44*dp).toInt(), (36*dp).toInt()))
 
@@ -80,17 +86,40 @@ class FloatingWindowService : Service() {
         root.addView(webView, LinearLayout.LayoutParams(-1, (180*dp).toInt()))
         root.addView(controls, LinearLayout.LayoutParams(-1, btnH))
         
-        val resizeHandle = View(this).apply { setBackgroundColor(Color.argb(100, 255, 255, 255)) }
-        root.addView(resizeHandle, LinearLayout.LayoutParams((24*dp).toInt(), (24*dp).toInt()))
         rootView = root
 
         windowParams = WindowManager.LayoutParams((320*dp).toInt(), -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = (16*dp).toInt(); y = (120*dp).toInt() }
 
-        bar.setOnTouchListener { _, e -> when(e.actionMasked) { MotionEvent.ACTION_DOWN -> { startX = windowParams.x; startY = windowParams.y; touchX = e.rawX; touchY = e.rawY }; MotionEvent.ACTION_MOVE -> { windowParams.x = startX + (e.rawX - touchX).toInt(); windowParams.y = startY + (e.rawY - touchY).toInt(); manager.updateViewLayout(root, windowParams) } }; true }
+        // Écouteur pour déplacer la fenêtre (sur la barre du haut)
+        bar.setOnTouchListener { _, e -> 
+            if (isResizing) return@setOnTouchListener false
+            when(e.actionMasked) { 
+                MotionEvent.ACTION_DOWN -> { startX = windowParams.x; startY = windowParams.y; touchX = e.rawX; touchY = e.rawY }; 
+                MotionEvent.ACTION_MOVE -> { windowParams.x = startX + (e.rawX - touchX).toInt(); windowParams.y = startY + (e.rawY - touchY).toInt(); manager.updateViewLayout(root, windowParams) } 
+            }; 
+            true 
+        }
         
-        resizeHandle.setOnTouchListener { _, e -> when(e.actionMasked) { MotionEvent.ACTION_DOWN -> { initialWidth = root.width; initialHeight = root.height; initialTouchX = e.rawX; initialTouchY = e.rawY }; MotionEvent.ACTION_MOVE -> { windowParams.width = (initialWidth + (e.rawX - initialTouchX).toInt()).coerceAtLeast((200*dp).toInt()); windowParams.height = (initialHeight + (e.rawY - initialTouchY).toInt()).coerceAtLeast((150*dp).toInt()); manager.updateViewLayout(root, windowParams) } }; true }
+        // Écouteur pour redimensionner (sur la WebView elle-même, très intuitif)
+        webView.setOnTouchListener { _, e ->
+            if (!isResizing) return@setOnTouchListener false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { initialWidth = windowParams.width; initialHeight = windowParams.height; touchX = e.rawX; touchY = e.rawY }
+                MotionEvent.ACTION_MOVE -> {
+                    windowParams.width = (initialWidth + (e.rawX - touchX).toInt()).coerceAtLeast((200*dp).toInt())
+                    windowParams.height = (initialHeight + (e.rawY - touchY).toInt()).coerceAtLeast((150*dp).toInt())
+                    manager.updateViewLayout(root, windowParams)
+                }
+            }
+            true
+        }
 
         manager.addView(root, windowParams); webView.loadUrl(url)
+    }
+
+    private fun toggleResizeMode() {
+        isResizing = !isResizing
+        Toast.makeText(this, if (isResizing) "Mode redimensionnement : Glissez sur la vidéo" else "Mode normal", Toast.LENGTH_SHORT).show()
     }
 
     private fun makeButton(label: String, onClick: () -> Unit): TextView = TextView(this).apply { text = label; setTextColor(Color.WHITE); textSize = 12f; gravity = Gravity.CENTER; setOnClickListener { onClick() } }
