@@ -6,8 +6,6 @@ import android.content.*
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.net.Uri
-import android.os.Environment
 import android.os.IBinder
 import android.provider.Settings
 import android.view.*
@@ -55,23 +53,7 @@ class FloatingWindowService : Service() {
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true; settings.mediaPlaybackRequiresUserGesture = false
             settings.userAgentString = WebSettings.getDefaultUserAgent(this@FloatingWindowService).replace("; wv", "")
             webChromeClient = WebChromeClient()
-            
-            setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
-                val request = DownloadManager.Request(Uri.parse(url))
-                request.addRequestHeader("User-Agent", userAgent)
-                request.addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url))
-                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, URLUtil.guessFileName(url, contentDisposition, mimetype))
-                val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                dm.enqueue(request)
-                Toast.makeText(this@FloatingWindowService, "Téléchargement lancé...", Toast.LENGTH_SHORT).show()
-            }
-            
-            webViewClient = object : WebViewClient() { 
-                override fun onPageFinished(view: WebView?, u: String?) { 
-                    view?.evaluateJavascript(startScript(startTime), null) 
-                } 
-            }
+            webViewClient = object : WebViewClient() { override fun onPageFinished(view: WebView?, u: String?) { view?.evaluateJavascript(startScript(startTime), null) } }
         }
         web = webView
 
@@ -86,10 +68,6 @@ class FloatingWindowService : Service() {
         controls.addView(makeButton("-10s") { js("v.currentTime=Math.max(0,v.currentTime-10);") }, LinearLayout.LayoutParams(0, btnH, 1f))
         controls.addView(makeButton("+10s") { js("v.currentTime=v.currentTime+10;") }, LinearLayout.LayoutParams(0, btnH, 1f))
         speedBtn = makeButton("x1") { toggleSpeed() }; controls.addView(speedBtn, LinearLayout.LayoutParams(0, btnH, 1f))
-        controls.addView(makeButton("Flux") { showStreams() }, LinearLayout.LayoutParams(0, btnH, 1f))
-        controls.addView(makeButton("DL") { 
-            js("var urls=[];document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);});if(urls.length>0){window.open(urls[0], '_blank');}else{alert('Aucun flux téléchargeable.');}") 
-        }, LinearLayout.LayoutParams(0, btnH, 1f))
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK) }
         root.addView(bar, LinearLayout.LayoutParams(-1, (36*dp).toInt()))
@@ -112,7 +90,6 @@ class FloatingWindowService : Service() {
     private fun makeButton(label: String, onClick: () -> Unit): TextView = TextView(this).apply { text = label; setTextColor(Color.WHITE); textSize = 12f; gravity = Gravity.CENTER; setOnClickListener { onClick() } }
     private fun js(code: String) { web?.evaluateJavascript("(function(){var v=document.querySelector('video');if(!v){return;}$code})();", null) }
     private fun toggleSpeed() { fast = !fast; speedBtn?.text = if (fast) "x2" else "x1"; js("v.playbackRate=${if (fast) 2 else 1};") }
-    private fun showStreams() { web?.evaluateJavascript("(function(){var urls=[];document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);if(v.currentSrc)urls.push(v.currentSrc);});document.querySelectorAll('source').forEach(function(s){if(s.src)urls.push(s.src);});if(urls.length===0){alert('Aucun flux direct.');return;}alert('Flux :\\n' + [...new Set(urls)].join('\\n'));})();", null) }
     private fun startScript(time: Double): String = "(function(){var n=0;var i=setInterval(function(){var v=document.querySelector('video');n++;if(v){clearInterval(i);try{v.currentTime=$time;}catch(e){}v.playbackRate=${if (fast) 2 else 1};v.play();}else if(n>40){clearInterval(i);}},500);})();"
     
     private fun toggleMinimize() {
@@ -129,25 +106,19 @@ class FloatingWindowService : Service() {
             lp.width = (80 * dp).toInt()
             lp.height = (80 * dp).toInt()
             
-            // EFFET MAGNÉTIQUE : On calcule la distance avec le bord gauche et le bord droit
             val centerOfWindow = lp.x + (lp.width / 2)
             if (centerOfWindow < screenWidth / 2) {
-                lp.x = 0 // Colle au bord gauche
+                lp.x = 0 
             } else {
-                lp.x = screenWidth - lp.width // Colle au bord droit
+                lp.x = screenWidth - lp.width 
             }
-            
-            // Optionnel : On s'assure qu'il ne dépasse pas en haut ou en bas
             if (lp.y < 0) lp.y = 0
             if (lp.y > screenHeight - lp.height) lp.y = screenHeight - lp.height
-
         } else {
             web?.visibility = View.VISIBLE
             controlsLayout?.visibility = View.VISIBLE
             lp.width = (320 * dp).toInt()
             lp.height = WindowManager.LayoutParams.WRAP_CONTENT
-            
-            // Quand on rouvre, on s'assure que la fenêtre n'est pas collée au bord
             lp.x = (16 * dp).toInt()
         }
         windowManager?.updateViewLayout(rootView, lp)
