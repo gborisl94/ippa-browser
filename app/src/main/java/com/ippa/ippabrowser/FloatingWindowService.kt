@@ -25,8 +25,9 @@ class FloatingWindowService : Service() {
     private var isMinimized = false
     private var initialWidth = 0; private var initialHeight = 0
     private var initialTouchX = 0f; private var initialTouchY = 0f
-
+    
     private lateinit var windowParams: WindowManager.LayoutParams
+    private var startX = 0; private var startY = 0; private var touchX = 0f; private var touchY = 0f
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -83,20 +84,8 @@ class FloatingWindowService : Service() {
 
         windowParams = WindowManager.LayoutParams((320*dp).toInt(), -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = (16*dp).toInt(); y = (120*dp).toInt() }
 
-        var startX = 0; var startY = 0; var touchX = 0f; var touchY = 0f
         bar.setOnTouchListener { _, e -> when(e.actionMasked) { MotionEvent.ACTION_DOWN -> { startX = windowParams.x; startY = windowParams.y; touchX = e.rawX; touchY = e.rawY }; MotionEvent.ACTION_MOVE -> { windowParams.x = startX + (e.rawX - touchX).toInt(); windowParams.y = startY + (e.rawY - touchY).toInt(); manager.updateViewLayout(root, windowParams) } }; true }
         resizeHandle.setOnTouchListener { _, e -> when(e.actionMasked) { MotionEvent.ACTION_DOWN -> { initialWidth = root.width; initialHeight = root.height; initialTouchX = e.rawX; initialTouchY = e.rawY }; MotionEvent.ACTION_MOVE -> { windowParams.width = (initialWidth + (e.rawX - initialTouchX).toInt()).coerceAtLeast((200*dp).toInt()); windowParams.height = (initialHeight + (e.rawY - initialTouchY).toInt()).coerceAtLeast((150*dp).toInt()); manager.updateViewLayout(root, windowParams) } }; true }
-
-        // Permet de déplacer la bulle quand elle est réduite
-        root.setOnTouchListener { _, e -> 
-            if (isMinimized) {
-                when(e.actionMasked) { 
-                    MotionEvent.ACTION_DOWN -> { startX = windowParams.x; startY = windowParams.y; touchX = e.rawX; touchY = e.rawY } 
-                    MotionEvent.ACTION_MOVE -> { windowParams.x = startX + (e.rawX - touchX).toInt(); windowParams.y = startY + (e.rawY - touchY).toInt(); manager.updateViewLayout(root, windowParams) } 
-                }
-                true
-            } else false
-        }
 
         manager.addView(root, windowParams); webView.loadUrl(url)
     }
@@ -106,6 +95,7 @@ class FloatingWindowService : Service() {
     private fun toggleSpeed() { fast = !fast; speedBtn?.text = if (fast) "x2" else "x1"; js("v.playbackRate=${if (fast) 2 else 1};") }
     private fun startScript(time: Double): String = "(function(){var n=0;var i=setInterval(function(){var v=document.querySelector('video');n++;if(v){clearInterval(i);try{v.currentTime=$time;}catch(e){}v.playbackRate=${if (fast) 2 else 1};v.play();}else if(n>40){clearInterval(i);}},500);})();"
     
+    @SuppressLint("ClickableViewAccessibility")
     private fun toggleMinimize() {
         isMinimized = !isMinimized
         val dp = resources.displayMetrics.density
@@ -117,37 +107,42 @@ class FloatingWindowService : Service() {
             web?.visibility = View.GONE
             controlsLayout?.visibility = View.GONE
             
-            // Cacher la barre du haut pour ne garder que la bulle
             (rootView?.getChildAt(0) as? View)?.visibility = View.GONE
             
             windowParams.width = (60 * dp).toInt()
             windowParams.height = (60 * dp).toInt()
             
-            // Rendre la bulle ronde
             val shape = GradientDrawable()
             shape.shape = GradientDrawable.OVAL
-            shape.setColor(Color.parseColor("#1A73E8")) // Couleur bleue
+            shape.setColor(Color.parseColor("#1A73E8"))
             rootView?.background = shape
             
-            // Effet magnétique
             val centerOfWindow = windowParams.x + (windowParams.width / 2)
             if (centerOfWindow < screenWidth / 2) windowParams.x = 0 
             else windowParams.x = screenWidth - windowParams.width 
             
             if (windowParams.y < 0) windowParams.y = 0
             if (windowParams.y > screenHeight - windowParams.height) windowParams.y = screenHeight - windowParams.height
+            
+            rootView?.setOnTouchListener { _, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { startX = windowParams.x; startY = windowParams.y; touchX = e.rawX; touchY = e.rawY }
+                    MotionEvent.ACTION_MOVE -> { windowParams.x = startX + (e.rawX - touchX).toInt(); windowParams.y = startY + (e.rawY - touchY).toInt(); windowManager?.updateViewLayout(rootView, windowParams) }
+                }
+                true
+            }
+            
         } else {
             web?.visibility = View.VISIBLE
             controlsLayout?.visibility = View.VISIBLE
             
-            // Réafficher la barre du haut
             (rootView?.getChildAt(0) as? View)?.visibility = View.VISIBLE
             
             windowParams.width = (320 * dp).toInt()
             windowParams.height = WindowManager.LayoutParams.WRAP_CONTENT
             
-            // Remettre le fond noir
             rootView?.setBackgroundColor(Color.BLACK)
+            rootView?.setOnTouchListener(null)
             
             windowParams.x = (16 * dp).toInt()
         }
