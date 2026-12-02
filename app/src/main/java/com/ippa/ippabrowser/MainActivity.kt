@@ -81,6 +81,7 @@ class MainActivity : AppCompatActivity() {
         s.userAgentString = WebSettings.getDefaultUserAgent(this).replace("; wv", "")
         CookieManager.getInstance().setAcceptThirdPartyCookies(b.webView, true)
 
+        // Gestionnaire de téléchargement interne
         b.webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             startInternalDownload(url, userAgent, contentDisposition, mimetype)
         }
@@ -153,7 +154,7 @@ class MainActivity : AppCompatActivity() {
         val fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
         b.downloadText.text = "Téléchargement : $fileName"
 
-        downloadThread = Thread {
+        val thread = Thread {
             try {
                 val connection = URL(url).openConnection() as HttpURLConnection
                 connection.setRequestProperty("User-Agent", userAgent)
@@ -196,7 +197,9 @@ class MainActivity : AppCompatActivity() {
                     b.downloadBar.postDelayed({ b.downloadBar.isVisible = false }, 3000)
                 }
             }
-        }.start()
+        }
+        downloadThread = thread
+        thread.start()
     }
 
     private fun submit() {
