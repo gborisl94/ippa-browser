@@ -7,7 +7,6 @@ import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.net.Uri
-import android.os.Build
 import android.os.Environment
 import android.os.IBinder
 import android.provider.Settings
@@ -18,10 +17,15 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 
 class FloatingWindowService : Service() {
-    private var windowManager: WindowManager? = null; private var rootView: LinearLayout? = null
-    private var web: WebView? = null; private var speedBtn: TextView? = null; private var controlsLayout: LinearLayout? = null
-    private var fast = false; private var isMinimized = false
-    private var initialWidth = 0; private var initialHeight = 0; private var initialTouchX = 0f; private var initialTouchY = 0f
+    private var windowManager: WindowManager? = null
+    private var rootView: LinearLayout? = null
+    private var web: WebView? = null
+    private var speedBtn: TextView? = null
+    private var controlsLayout: LinearLayout? = null
+    private var fast = false
+    private var isMinimized = false
+    private var initialWidth = 0; private var initialHeight = 0
+    private var initialTouchX = 0f; private var initialTouchY = 0f
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -52,7 +56,6 @@ class FloatingWindowService : Service() {
             settings.userAgentString = WebSettings.getDefaultUserAgent(this@FloatingWindowService).replace("; wv", "")
             webChromeClient = WebChromeClient()
             
-            // Download Listener pour la fenêtre flottante
             setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
                 val request = DownloadManager.Request(Uri.parse(url))
                 request.addRequestHeader("User-Agent", userAgent)
@@ -64,7 +67,11 @@ class FloatingWindowService : Service() {
                 Toast.makeText(this@FloatingWindowService, "Téléchargement lancé...", Toast.LENGTH_SHORT).show()
             }
             
-            webViewClient = object : WebViewClient() { override fun onPageFinished(view: WebView?, u: String?) { view?.evaluateJavascript(startScript(startTime), null) } }
+            webViewClient = object : WebViewClient() { 
+                override fun onPageFinished(view: WebView?, u: String?) { 
+                    view?.evaluateJavascript(startScript(startTime), null) 
+                } 
+            }
         }
         web = webView
 
@@ -80,8 +87,6 @@ class FloatingWindowService : Service() {
         controls.addView(makeButton("+10s") { js("v.currentTime=v.currentTime+10;") }, LinearLayout.LayoutParams(0, btnH, 1f))
         speedBtn = makeButton("x1") { toggleSpeed() }; controls.addView(speedBtn, LinearLayout.LayoutParams(0, btnH, 1f))
         controls.addView(makeButton("Flux") { showStreams() }, LinearLayout.LayoutParams(0, btnH, 1f))
-        
-        // BOUTON DL (Télécharger) DANS LA FENÊTRE FLOTTANTE
         controls.addView(makeButton("DL") { 
             js("var urls=[];document.querySelectorAll('video').forEach(function(v){if(v.src)urls.push(v.src);});if(urls.length>0){window.open(urls[0], '_blank');}else{alert('Aucun flux téléchargeable.');}") 
         }, LinearLayout.LayoutParams(0, btnH, 1f))
@@ -111,9 +116,40 @@ class FloatingWindowService : Service() {
     private fun startScript(time: Double): String = "(function(){var n=0;var i=setInterval(function(){var v=document.querySelector('video');n++;if(v){clearInterval(i);try{v.currentTime=$time;}catch(e){}v.playbackRate=${if (fast) 2 else 1};v.play();}else if(n>40){clearInterval(i);}},500);})();"
     
     private fun toggleMinimize() {
-        isMinimized = !isMinimized; val lp = rootView?.layoutParams as? WindowManager.LayoutParams ?: return
-        if (isMinimized) { web?.visibility = View.GONE; controlsLayout?.visibility = View.GONE; lp.width = (120*resources.displayMetrics.density).toInt() }
-        else { web?.visibility = View.VISIBLE; controlsLayout?.visibility = View.VISIBLE; lp.width = (320*resources.displayMetrics.density).toInt() }
+        isMinimized = !isMinimized
+        val lp = rootView?.layoutParams as? WindowManager.LayoutParams ?: return
+        val metrics = resources.displayMetrics
+        val screenWidth = metrics.widthPixels
+        val screenHeight = metrics.heightPixels
+        val dp = resources.displayMetrics.density
+
+        if (isMinimized) {
+            web?.visibility = View.GONE
+            controlsLayout?.visibility = View.GONE
+            lp.width = (80 * dp).toInt()
+            lp.height = (80 * dp).toInt()
+            
+            // EFFET MAGNÉTIQUE : On calcule la distance avec le bord gauche et le bord droit
+            val centerOfWindow = lp.x + (lp.width / 2)
+            if (centerOfWindow < screenWidth / 2) {
+                lp.x = 0 // Colle au bord gauche
+            } else {
+                lp.x = screenWidth - lp.width // Colle au bord droit
+            }
+            
+            // Optionnel : On s'assure qu'il ne dépasse pas en haut ou en bas
+            if (lp.y < 0) lp.y = 0
+            if (lp.y > screenHeight - lp.height) lp.y = screenHeight - lp.height
+
+        } else {
+            web?.visibility = View.VISIBLE
+            controlsLayout?.visibility = View.VISIBLE
+            lp.width = (320 * dp).toInt()
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT
+            
+            // Quand on rouvre, on s'assure que la fenêtre n'est pas collée au bord
+            lp.x = (16 * dp).toInt()
+        }
         windowManager?.updateViewLayout(rootView, lp)
     }
     
